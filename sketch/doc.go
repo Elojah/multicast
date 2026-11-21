@@ -1,5 +1,5 @@
 // Package sketch holds probabilistic data structures, which answer questions about a stream of keys in fixed memory,
-// for a share of error: Bloom whether a key came before.
+// for a share of error: Bloom whether a key came before, CountMin how many times.
 //
 //	seen := sketch.NewBloom(10_000, 0.01)
 //	id, err := g.Subscribe(ctx, func(_ context.Context, _ uint64, f frame) error {
