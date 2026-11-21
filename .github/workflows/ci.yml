@@ -45,7 +45,7 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/tinygo.deb" https://github.com/tinygo-org/tinygo/releases/download/v0.43.0/tinygo_0.43.0_amd64.deb
           sudo dpkg -i "$RUNNER_TEMP/tinygo.deb"
 
-      - name: Run pkg/gate's tests with TinyGo
+      - name: Run pkg's and sketch's tests with TinyGo
         run: make tinygo-test
 
       - name: Run each example with TinyGo and check its output

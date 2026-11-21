@@ -53,6 +53,7 @@ for msg, fail := range seq {
 | [`store`](https://pkg.go.dev/github.com/elojah/multicast/store) | Queues for dead letters: `Ring` in memory, `File` on disk, `Drain`, `Enqueue`, `Filter`. |
 | [`holder`](https://pkg.go.dev/github.com/elojah/multicast/holder) | Holders: `Reduce`, `NewLatest`, `Reorder`, `Jitter`, `Batch`. |
 | [`filter`](https://pkg.go.dev/github.com/elojah/multicast/filter) | Stateful filters: `Changed`, `Every`, per key with `WithKey`, with `WithHeartbeat` and `WithHeartbeatCount`, and `Unique` for copies. |
+| [`sketch`](https://pkg.go.dev/github.com/elojah/multicast/sketch) | Probabilistic data structures in fixed memory: `Bloom`. |
 | [`reply`](https://pkg.go.dev/github.com/elojah/multicast/reply) | `Group`, whose subscribers answer a query, and `Request`. |
 | [`reply/middleware`](https://pkg.go.dev/github.com/elojah/multicast/reply/middleware) | `FirstN` for requests: losers leave the `Publish`. |
 | [`reply/holder`](https://pkg.go.dev/github.com/elojah/multicast/reply/holder) | Holders for requests: `NewLatest`, answering those it merges away, `NewReorder` and `NewJitter`, by query. |
@@ -364,7 +365,7 @@ make tinygo    # with TinyGo: run each example and build it for a Raspberry Pi P
 
 The library needs TinyGo 0.43 or later: 0.42 can deadlock a `Close` racing `Subscribe`s
 ([tinygo#5692](https://github.com/tinygo-org/tinygo/issues/5692)). Under TinyGo, `PanicError.Stack` is nil, and the
-tests need Go, since they use `testing/synctest`.
+tests need Go, except `pkg`'s and `sketch`'s, since they use `testing/synctest`.
 
 ## License
 

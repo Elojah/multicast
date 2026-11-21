@@ -6,7 +6,7 @@ the README, plans in TODO.md.
 ## Layout
 
 - Imports go `multicast` → `subscriber` → `message`. `middleware` and `store` import `subscriber`, never
-  `multicast`. `holder` imports only `message`, `filter` nothing from the library. `reply` imports `multicast`,
+  `multicast`. `holder` imports only `message`, `filter` only `sketch`, which imports nothing from the library. `reply` imports `multicast`,
   `reply/holder` and `reply/middleware` import `reply` and their parent, and nothing in the library imports them.
 - In `subscriber`, `deliver.go` runs in the `Publish`'s goroutine, `consume.go` and `holder.go` in the
   subscriber's, `report.go` in either. `inbox` owns the channel and its references, `counters` every counter.
@@ -20,7 +20,7 @@ go test -race ./...  # always -race
 make check           # golangci-lint, tests shuffled with -cpu 1,4, each benchmark once
 make stress          # TestStress 50 times
 make benchcmp        # benchstat of main against the working tree
-make tinygo          # TinyGo: pkg's tests, each example run and checked, built for a Pico
+make tinygo          # TinyGo: pkg's and sketch's tests, each example run and checked, built for a Pico
 ```
 
 Lint is `default: all` minus a list, tests included: mind `nlreturn`, `paralleltest` (`t.Parallel()` first), `err113`,
@@ -85,6 +85,9 @@ A change to channels, removal or error reporting must keep these and pass `make 
 - Most run in a `synctest` bubble: create the Group with `newGroup(t)`, subscribe with `subscribeCtx(t)`,
   range every `SubscribeSeq`, and bound waits with `deadlockTimeout`. A goroutine blocked on a mutex hangs a bubble, so
   `pkg/gate`'s tests run in real time, like `TestStress`.
+- `sketch`'s tests use no `synctest`, so `make tinygo-test` runs them, and only deterministic integer data, so a
+  statistical test gives the same result every run, under TinyGo too. `sketch` allocates only in constructors: an
+  `_Allocs` test per type.
 - Each example has an `Example()` needing no external service, whose output must not depend on scheduling: synchronise
   with channels, never sleep. `make tinygo-run` diffs it with `tinygo run`'s.
 - The throughput benchmarks wait once, after the last `Publish`, so they loop over `b.N`, not `b.Loop`.

@@ -2,18 +2,13 @@ package filter
 
 import (
 	"math"
-	"math/bits"
 	"sync"
+
+	"github.com/elojah/multicast/sketch"
 )
 
-const (
-	// minRate is the lowest false positive rate Unique takes, since a Bloom filter cannot reach 0.
-	minRate = 1e-9
-	// maxHashes bounds hashes, which minRate makes 31.
-	maxHashes = 32
-	// golden is splitmix64's increment, added before each mix so that key 0 does not hash to 0.
-	golden = 0x9e3779b97f4a7c15
-)
+// minRate is the lowest false positive rate Unique takes, since a Bloom filter cannot reach 0.
+const minRate = 1e-9
 
 // Unique returns a filter that passes a value unless a value with its key passed before, as far as it remembers, such
 // as each frame a radio sensor repeats, keyed by sensor and frame counter. It remembers each key it passes until at
@@ -37,19 +32,16 @@ func Unique[T any](key func(msg T) uint64, n int, p float64) func(T) bool {
 }
 
 // unique keeps keys in two generations of a Bloom filter: current takes each key passed, until it took n, then
-// replaces previous, which is cleared to become current. A key remembered is in either, so both are checked.
+// replaces previous, which is reset to become current. A key remembered is in either, so both are checked.
 type unique struct {
-	// mu guards current, previous and passed: a mutex rather than atomics, so that previous is cleared in place, and of
-	// the values racing in with one key, one passes.
+	// mu guards current, previous and passed, so that previous is reset in place, and of the values racing in with one
+	// key, one passes.
 	mu       sync.Mutex
-	current  []uint64
-	previous []uint64
+	current  *sketch.Bloom
+	previous *sketch.Bloom
 	passed   int
 
 	n int
-	// hashes is how many bits each key sets, of size in each generation.
-	hashes uint64
-	size   uint64
 }
 
 // newUnique sizes each generation for n keys and half of p, since a key is checked against both.
@@ -58,79 +50,29 @@ func newUnique(n int, p float64) *unique {
 		p = minRate
 	}
 	p = min(p, 1)
-	perKey := -math.Log(p/2) / (math.Ln2 * math.Ln2)
-	words := uint64(math.Ceil(float64(n) * perKey / 64))
-	generations := make([]uint64, 2*words)
 
-	return &unique{
-		current:  generations[:words:words],
-		previous: generations[words:],
-		n:        n,
-		hashes:   uint64(max(1, math.Round(perKey*math.Ln2))),
-		size:     words * 64,
-	}
+	return &unique{current: sketch.NewBloom(n, p/2), previous: sketch.NewBloom(n, p/2), n: n}
 }
 
 // pass reports whether key is new, and remembers it if so.
 func (u *unique) pass(key uint64) bool {
-	var buf [maxHashes]uint64
-	at := u.locate(key, &buf)
-
 	u.mu.Lock()
-	pass := !has(u.previous, at) && !has(u.current, at)
+	pass := !u.previous.Has(key) && u.current.Add(key)
 	if pass {
-		u.add(at)
+		u.count()
 	}
 	u.mu.Unlock()
 
 	return pass
 }
 
-// locate returns the bits key sets, below size, in buf. Each comes from a mix of its own: double hashing, two hashes
-// combined, lets two keys share every bit about once in size² pairs, more often than p in a small filter. The high half
-// of a multiplication stands in for a modulo, which a Cortex-M0 has no instruction for.
-func (u *unique) locate(key uint64, buf *[maxHashes]uint64) []uint64 {
-	h := mix(key + golden)
-	for i := range u.hashes {
-		h += golden
-		buf[i], _ = bits.Mul64(mix(h), u.size)
-	}
-
-	return buf[:u.hashes]
-}
-
-// add sets the bits at in current, then rotates the generations once current took n keys.
-func (u *unique) add(at []uint64) {
-	for _, bit := range at {
-		u.current[bit/64] |= 1 << (bit % 64)
-	}
+// count counts a key passed, then rotates the generations once current took n keys.
+func (u *unique) count() {
 	u.passed++
 	if u.passed < u.n {
 		return
 	}
-	clear(u.previous)
+	u.previous.Reset()
 	u.current, u.previous = u.previous, u.current
 	u.passed = 0
-}
-
-// has reports whether every bit at is set in generation.
-func has(generation, at []uint64) bool {
-	for _, bit := range at {
-		if generation[bit/64]&(1<<(bit%64)) == 0 {
-			return false
-		}
-	}
-
-	return true
-}
-
-// mix is splitmix64's finalizer, so that keys close together, such as frame counters, set bits far apart.
-func mix(x uint64) uint64 {
-	x ^= x >> 30
-	x *= 0xbf58476d1ce4e5b9
-	x ^= x >> 27
-	x *= 0x94d049bb133111eb
-	x ^= x >> 31
-
-	return x
 }
