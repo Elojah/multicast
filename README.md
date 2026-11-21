@@ -52,7 +52,7 @@ for msg, fail := range seq {
 | [`middleware`](https://pkg.go.dev/github.com/elojah/multicast/middleware) | `Recover`, `History`, `MaxAge`, `WrapError`, `Retry`, and `FirstN` with `Race`. |
 | [`store`](https://pkg.go.dev/github.com/elojah/multicast/store) | Queues for dead letters: `Ring` in memory, `File` on disk, `Drain`, `Enqueue`, `Filter`. |
 | [`holder`](https://pkg.go.dev/github.com/elojah/multicast/holder) | Holders: `Reduce`, `NewLatest`, `Reorder`, `Jitter`, `Batch`. |
-| [`filter`](https://pkg.go.dev/github.com/elojah/multicast/filter) | Stateful filters: `Changed`, `Every`, per key with `WithKey`, with `WithHeartbeat` and `WithHeartbeatCount`, and `Unique` for copies. |
+| [`filter`](https://pkg.go.dev/github.com/elojah/multicast/filter) | Stateful filters: `Changed`, `Every`, per key with `WithKey`, with `WithHeartbeat` and `WithHeartbeatCount`, `Unique` for copies and `Quota` for floods. |
 | [`sketch`](https://pkg.go.dev/github.com/elojah/multicast/sketch) | Probabilistic data structures in fixed memory: `Bloom`, `CountMin`. |
 | [`reply`](https://pkg.go.dev/github.com/elojah/multicast/reply) | `Group`, whose subscribers answer a query, and `Request`. |
 | [`reply/middleware`](https://pkg.go.dev/github.com/elojah/multicast/reply/middleware) | `FirstN` for requests: losers leave the `Publish`. |
@@ -103,6 +103,16 @@ memory. It is a Bloom filter, so it also rejects up to a share p of new keys:
 id, err = frames.Subscribe(ctx, bill, subscriber.WithFilter(filter.Unique(func(f frame) uint64 {
 	return uint64(f.Meter)<<32 | uint64(f.Count)
 }, 10_000, 0.001)))
+```
+
+`filter.Quota(key, n, d, keys, p)` passes at most n values of each key in any span of d, for up to `keys` keys within d,
+in fixed memory. It is a count-min sketch, so it also rejects up to a share p of the values of keys under their quota:
+
+```go
+// At most 5 alarms an hour from each sensor, so a faulty one cannot drown the others, losing at most one in 1,000.
+id, err = alarms.Subscribe(ctx, siren, subscriber.WithFilter(filter.Quota(func(a alarm) uint64 {
+	return uint64(a.Sensor)
+}, 5, time.Hour, 200, 0.001)))
 ```
 
 `message.WithLimit(n)` stops `Publish` once `n` subscribers have taken the message, so a subscriber whose filter
@@ -316,6 +326,7 @@ keeps what comes meanwhile in order ([`10-reconnect`](examples/10-reconnect/main
 | [`13-reply`](examples/13-reply/main.go) | A `reply.Group` asking every sensor for its reading. |
 | [`14-reply-batch`](examples/14-reply-batch/main.go) | A bus answering the queries that come together in one request, and its error answering them all. |
 | [`15-dedup`](examples/15-dedup/main.go) | `filter.Unique` handing a meter's frames, sent twice over radio, once each. |
+| [`16-quota`](examples/16-quota/main.go) | `filter.Quota` keeping a door sensor with a loose contact from drowning the other alarms. |
 
 `11-mqtt` and `12-modbus` are modules of their own, to keep their dependencies out of the library's go.mod.
 `go run -C examples/11-mqtt .` needs an MQTT broker at `MQTT_ADDR` (`localhost:1883` by default). `12-modbus` simulates
