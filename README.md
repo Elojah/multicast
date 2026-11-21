@@ -52,7 +52,7 @@ for msg, fail := range seq {
 | [`middleware`](https://pkg.go.dev/github.com/elojah/multicast/middleware) | `Recover`, `History`, `MaxAge`, `WrapError`, `Retry`, and `FirstN` with `Race`. |
 | [`store`](https://pkg.go.dev/github.com/elojah/multicast/store) | Queues for dead letters: `Ring` in memory, `File` on disk, `Drain`, `Enqueue`, `Filter`. |
 | [`holder`](https://pkg.go.dev/github.com/elojah/multicast/holder) | Holders: `Reduce`, `NewLatest`, `Reorder`, `Jitter`, `Batch`. |
-| [`filter`](https://pkg.go.dev/github.com/elojah/multicast/filter) | Stateful filters: `Changed`, `Every`, per key with `WithKey`, with `WithHeartbeat` and `WithHeartbeatCount`. |
+| [`filter`](https://pkg.go.dev/github.com/elojah/multicast/filter) | Stateful filters: `Changed`, `Every`, per key with `WithKey`, with `WithHeartbeat` and `WithHeartbeatCount`, and `Unique` for copies. |
 | [`reply`](https://pkg.go.dev/github.com/elojah/multicast/reply) | `Group`, whose subscribers answer a query, and `Request`. |
 | [`reply/middleware`](https://pkg.go.dev/github.com/elojah/multicast/reply/middleware) | `FirstN` for requests: losers leave the `Publish`. |
 | [`reply/holder`](https://pkg.go.dev/github.com/elojah/multicast/reply/holder) | Holders for requests: `NewLatest`, answering those it merges away, `NewReorder` and `NewJitter`, by query. |
@@ -92,6 +92,16 @@ id, err = sensors.Subscribe(ctx, trend, subscriber.WithFilter(filter.Changed(
 	filter.WithKey(func(r reading) string { return r.Sensor }),
 	filter.WithHeartbeat[reading](time.Hour),
 )))
+```
+
+`filter.Unique(key, n, p)` passes each key once, as long as it remembers it: for the last n keys at least, in fixed
+memory. It is a Bloom filter, so it also rejects up to a share p of new keys:
+
+```go
+// Each frame once, though the sensor sends it twice: by sensor and frame counter, losing at most one new frame in 1,000.
+id, err = frames.Subscribe(ctx, bill, subscriber.WithFilter(filter.Unique(func(f frame) uint64 {
+	return uint64(f.Meter)<<32 | uint64(f.Count)
+}, 10_000, 0.001)))
 ```
 
 `message.WithLimit(n)` stops `Publish` once `n` subscribers have taken the message, so a subscriber whose filter
@@ -304,6 +314,7 @@ keeps what comes meanwhile in order ([`10-reconnect`](examples/10-reconnect/main
 | [`12-modbus`](examples/12-modbus/main.go) | A PLC polled over Modbus TCP, and a rule that retries and reconnects. |
 | [`13-reply`](examples/13-reply/main.go) | A `reply.Group` asking every sensor for its reading. |
 | [`14-reply-batch`](examples/14-reply-batch/main.go) | A bus answering the queries that come together in one request, and its error answering them all. |
+| [`15-dedup`](examples/15-dedup/main.go) | `filter.Unique` handing a meter's frames, sent twice over radio, once each. |
 
 `11-mqtt` and `12-modbus` are modules of their own, to keep their dependencies out of the library's go.mod.
 `go run -C examples/11-mqtt .` needs an MQTT broker at `MQTT_ADDR` (`localhost:1883` by default). `12-modbus` simulates
