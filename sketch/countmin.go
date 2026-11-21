@@ -54,8 +54,7 @@ func (c *CountMin) AddN(key, n uint64) {
 		return
 	}
 	c.total = addSat(c.total, n)
-	// Both at most 2³²−1, so their sum fits.
-	target := uint32(min(c.Count(key)+min(n, math.MaxUint32), math.MaxUint32)) //nolint:gosec // clamped to uint32
+	target := addSat32(c.least(key), n)
 	h := mix(key + golden)
 	for row := range c.depth {
 		h += golden
@@ -66,14 +65,7 @@ func (c *CountMin) AddN(key, n uint64) {
 
 // Count returns how many times key came, or more: the least of its counters, the one least shared.
 func (c *CountMin) Count(key uint64) uint64 {
-	least := uint32(math.MaxUint32)
-	h := mix(key + golden)
-	for row := range c.depth {
-		h += golden
-		least = min(least, c.counters[row*c.width+below(mix(h), c.width)])
-	}
-
-	return uint64(least)
+	return uint64(c.least(key))
 }
 
 // Total returns how many times every key came, Merge included: the sum epsilon is a share of.
@@ -102,4 +94,16 @@ func (c *CountMin) Merge(other *CountMin) {
 func (c *CountMin) Reset() {
 	clear(c.counters)
 	c.total = 0
+}
+
+// least returns the least of key's counters.
+func (c *CountMin) least(key uint64) uint32 {
+	least := uint32(math.MaxUint32)
+	h := mix(key + golden)
+	for row := range c.depth {
+		h += golden
+		least = min(least, c.counters[row*c.width+below(mix(h), c.width)])
+	}
+
+	return least
 }

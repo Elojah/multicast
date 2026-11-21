@@ -36,6 +36,11 @@ func clamp(x, lo, hi float64) float64 {
 	return min(x, hi)
 }
 
+// addSat32 returns a + n, or the largest uint32 if it overflows.
+func addSat32(a uint32, n uint64) uint32 {
+	return uint32(min(uint64(a)+min(n, math.MaxUint32), math.MaxUint32)) //nolint:gosec // clamped to uint32
+}
+
 // addSat returns a + b, or the largest uint64 if it overflows.
 func addSat(a, b uint64) uint64 {
 	if sum := a + b; sum >= a {
