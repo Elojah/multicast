@@ -27,7 +27,7 @@ type HyperLogLog struct {
 func NewHyperLogLog(precision int) *HyperLogLog {
 	precision = min(max(precision, minPrecision), maxPrecision)
 	h := &HyperLogLog{registers: make([]uint8, 1<<precision), precision: uint8(precision)} //nolint:gosec // clamped to [4, 16]
-	h.histogram[0] = uint32(len(h.registers))                                             //nolint:gosec // at most 1<<16
+	h.Reset()
 
 	return h
 }

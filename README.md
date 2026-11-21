@@ -115,6 +115,23 @@ id, err = alarms.Subscribe(ctx, siren, subscriber.WithFilter(filter.Quota(func(a
 }, 5, time.Hour, 200, 0.001)))
 ```
 
+Package `sketch` holds the structures under `Unique` and `Quota`, and others, for a subscriber to feed: `Bloom`,
+`CountMin`, `HyperLogLog` for distinct keys, `TopK` for the most frequent and `TDigest` for quantiles. They are not
+safe for concurrent use, but `handle` handles one message at a time, so it can feed them and report:
+
+```go
+// Every 1,000 readings, how many sensors sent them, within about 3%, in 1 KiB.
+sensors := sketch.NewHyperLogLog(10)
+id, err = readings.Subscribe(ctx, func(_ context.Context, _ uint64, r reading) error {
+	sensors.Add(maphash.String(seed, r.Sensor))
+	if n++; n%1000 == 0 {
+		log.Println(sensors.Count(), "sensors")
+		sensors.Reset()
+	}
+	return nil
+})
+```
+
 `message.WithLimit(n)` stops `Publish` once `n` subscribers have taken the message, so a subscriber whose filter
 rejects it, or that misses it, hands it over to the next in subscription order. One that takes it, then fails to handle
 it, does not:
@@ -327,6 +344,7 @@ keeps what comes meanwhile in order ([`10-reconnect`](examples/10-reconnect/main
 | [`14-reply-batch`](examples/14-reply-batch/main.go) | A bus answering the queries that come together in one request, and its error answering them all. |
 | [`15-dedup`](examples/15-dedup/main.go) | `filter.Unique` handing a meter's frames, sent twice over radio, once each. |
 | [`16-quota`](examples/16-quota/main.go) | `filter.Quota` keeping a door sensor with a loose contact from drowning the other alarms. |
+| [`17-report`](examples/17-report/main.go) | A gateway's report from sketches: how many meters, the chattiest, and quantiles of their readings. |
 
 `11-mqtt` and `12-modbus` are modules of their own, to keep their dependencies out of the library's go.mod.
 `go run -C examples/11-mqtt .` needs an MQTT broker at `MQTT_ADDR` (`localhost:1883` by default). `12-modbus` simulates

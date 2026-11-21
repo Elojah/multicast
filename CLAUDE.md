@@ -89,5 +89,6 @@ A change to channels, removal or error reporting must keep these and pass `make 
   statistical test gives the same result every run, under TinyGo too. `sketch` allocates only in constructors: an
   `_Allocs` test per type.
 - Each example has an `Example()` needing no external service, whose output must not depend on scheduling: synchronise
-  with channels, never sleep. `make tinygo-run` diffs it with `tinygo run`'s.
+  with channels, never sleep. `make tinygo-run` diffs it with `tinygo run`'s, so nor on `math.Log` or `Exp`, whose
+  last bit TinyGo may round differently: no `rand.Zipf` or `NormFloat64`.
 - The throughput benchmarks wait once, after the last `Publish`, so they loop over `b.N`, not `b.Loop`.
