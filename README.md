@@ -57,6 +57,7 @@ for msg, fail := range seq {
 | [`reply`](https://pkg.go.dev/github.com/elojah/multicast/reply) | `Group`, whose subscribers answer a query, and `Request`. |
 | [`reply/middleware`](https://pkg.go.dev/github.com/elojah/multicast/reply/middleware) | `FirstN` for requests: losers leave the `Publish`. |
 | [`reply/holder`](https://pkg.go.dev/github.com/elojah/multicast/reply/holder) | Holders for requests: `NewLatest`, answering those it merges away, `NewReorder` and `NewJitter`, by query. |
+| [`cmd/multicast`](#command-line) | The `multicast` command: `tee`, `dedup`, `quota`, `topk`, `distinct` and `quantile`. |
 
 ## Delivery
 
@@ -322,6 +323,32 @@ sink, in order, so that `Publish` never waits for it.
 A subscriber reconnects in place: `handle` or a middleware dials again, `middleware.Retry` retries, and the buffer
 keeps what comes meanwhile in order ([`10-reconnect`](examples/10-reconnect/main.go)).
 
+## Command line
+
+The `multicast` command puts the library in a shell pipeline. `tee` copies standard input to files and commands, each
+with a subscriber of its own, and the other commands filter or summarise a stream in fixed memory, with `filter` and
+`sketch`. Each reads lines, or NUL-terminated records with `-z`, from the files named or standard input, and takes a
+record's key from a field with `-f` and `-t`, as `cut` does:
+
+```sh
+make install
+
+# A slow command falls up to 16 reads behind before it holds up the others.
+multicast tee -e 'gzip > app.log.gz' -e 'grep ERROR | mail -s errors ops' --buffer 16 < app.log
+# Each meter's first frame, without sort, and at most 5 alarms per sensor an hour.
+multicast dedup -f 1 frames.log
+multicast quota -n 5 -w 1h -f 1 alarms.log
+# The 10 busiest paths each minute, how many clients came, and the median and 99th percentile latency.
+tail -f access.log | multicast topk -k 10 -f 7 --interval 1m
+multicast distinct -f 1 access.log
+cut -f 3 latencies.tsv | multicast quantile -q 0.5,0.99
+```
+
+`multicast COMMAND --help` lists a command's flags. It exits with 1 once something failed, or 2 for a mistake on the
+command line. SIGUSR1 asks for a report now, and SIGINT or SIGTERM writes what was read, the final report too, before
+the process dies of it. `cmd/multicast` is a module of its own, to keep `pflag` out of the library's go.mod, and builds
+against the working tree, so install it from a clone.
+
 ## Examples
 
 [`examples/`](examples) holds runnable programs: `go run ./examples/01-basic`.
@@ -390,6 +417,7 @@ make check     # golangci-lint, and go test -race -shuffle=on -cpu 1,4
 make stress    # the stress test, 50 times
 make benchcmp  # benchstat of main against the working tree
 make tinygo    # with TinyGo: run each example and build it for a Raspberry Pi Pico
+make install   # the multicast command
 ```
 
 The library needs TinyGo 0.43 or later: 0.42 can deadlock a `Close` racing `Subscribe`s

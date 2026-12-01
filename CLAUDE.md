@@ -10,8 +10,8 @@ the README, plans in TODO.md.
   `reply/holder` and `reply/middleware` import `reply` and their parent, and nothing in the library imports them.
 - In `subscriber`, `deliver.go` runs in the `Publish`'s goroutine, `consume.go` and `holder.go` in the
   subscriber's, `report.go` in either. `inbox` owns the channel and its references, `counters` every counter.
-- `examples/11-mqtt` and `12-modbus` are modules of their own (`replace ../..`), to keep their dependencies out of
-  go.mod. `go test ./...` skips them, `make` covers them.
+- `examples/11-mqtt`, `12-modbus` and `cmd/multicast`, the command (pflag), are modules of their own (`replace ../..`),
+  to keep their dependencies out of go.mod. `go test ./...` skips them, `make` covers them.
 
 ## Commands
 

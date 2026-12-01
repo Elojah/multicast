@@ -13,9 +13,9 @@ BENCH_FLAGS        = -run '^$$' -bench '$(BENCH)' -benchmem
 # How many times stress runs TestStress.
 STRESS_COUNT      ?= 50
 
-# The modules tidy, lint and test cover. Examples with dependencies of their own are modules, so the library's go.mod
-# lists none.
-MODULES            = . examples/11-mqtt examples/12-modbus
+# The modules tidy, lint and test cover. Examples and the command with dependencies of their own are modules, so the
+# library's go.mod lists none.
+MODULES            = . examples/11-mqtt examples/12-modbus cmd/multicast
 
 # The examples tinygo-run and tinygo-build cover, modules excluded, and the board tinygo-build targets.
 TINYGO             = tinygo
@@ -129,6 +129,11 @@ benchcmp: ## Compare benchmarks of BENCH_BASE (main) and the working tree with b
 	$Q $(BENCHSTAT) $(BENCH_BASE)=$(BENCH_DIR)/base.txt worktree=$(BENCH_DIR)/worktree.txt
 
 ## Helpers
+
+.PHONY: install
+install: ## Install the multicast command, from cmd/multicast
+	$(info $(M) installing multicast) @
+	$Q $(GO) install -C cmd/multicast .
 
 .PHONY: go-version
 go-version: ## Print go version used in this makefile
