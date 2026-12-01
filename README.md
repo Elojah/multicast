@@ -328,7 +328,8 @@ keeps what comes meanwhile in order ([`10-reconnect`](examples/10-reconnect/main
 The `multicast` command puts the library in a shell pipeline. `tee` copies standard input to files and commands, each
 with a subscriber of its own, and the other commands filter or summarise a stream in fixed memory, with `filter` and
 `sketch`. Each reads lines, or NUL-terminated records with `-z`, from the files named or standard input, and takes a
-record's key from a field with `-f` and `-t`, as `cut` does:
+record's key from a field with `-f` and `-d`, as `cut` does, though fields are separated by runs of blanks without
+`-d`, as in `awk`:
 
 ```sh
 make install

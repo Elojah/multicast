@@ -34,8 +34,7 @@ func main() {
 
 	code := run(ctx, os.Args[1:], env{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, report: report})
 
-	var signalled *signalError
-	if errors.As(context.Cause(ctx), &signalled) {
+	if signalled, ok := errors.AsType[*signalError](context.Cause(ctx)); ok {
 		// Dying of the signal, as relay left it to its default, tells a calling shell the user interrupted it, so that a
 		// loop stops. The exit status is the fallback.
 		_ = syscall.Kill(syscall.Getpid(), signalled.sig)

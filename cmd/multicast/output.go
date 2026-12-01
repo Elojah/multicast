@@ -19,119 +19,108 @@ import (
 	"github.com/elojah/multicast/subscriber"
 )
 
-// sink is an output: standard output, or one of tee's files or commands. Its subscriber writes to it, flushing once per
-// batch, so once per read.
-type sink struct {
+// errBroken is what an output returns for each batch once a write failed: its subscriber stays, rather than being
+// evicted, so that each record it misses is dead-lettered, even one published after, while the write error is reported
+// once.
+var errBroken = errors.New("output broken")
+
+// output is standard output, or one of tee's files or commands. Its subscriber writes to it, flushing once per batch,
+// so once per read.
+type output struct {
 	name string
 	w    *bufio.Writer
-	// end, unless "", ends each record lacking it, as grep or uniq end the last line: tee copies its input as is.
-	end string
+	// terminator, unless "", ends each record lacking it, as grep or uniq end the last line: tee copies its input as is.
+	terminator string
 
 	// written and lost count records, for --stats.
 	written atomic.Uint64
 	lost    atomic.Uint64
-	// gone is set once a write failed, which unsubscribed the subscriber.
-	gone atomic.Bool
+	// broken is set once a write failed: the output takes no more records.
+	broken atomic.Bool
 }
 
 // lostFile appends each record an output lost, for tee --lost. Its methods may be called concurrently, and once closed
 // it drops what it gets: a Publish racing Shutdown, after a signal, may still report a loss.
 type lostFile struct {
-	mu    sync.Mutex
-	f     *os.File
-	delim byte
-	s     *session
+	mu         sync.Mutex
+	f          *os.File
+	terminator byte
+	s          *session
 }
 
-func newSink(name string, w io.Writer) *sink {
-	return &sink{name: name, w: bufio.NewWriterSize(w, readSize)}
+func newOutput(name string, w io.Writer) *output {
+	return &output{name: name, w: bufio.NewWriterSize(w, readSize)}
 }
 
 // write writes record, as handle: records come in batches, to writeBatch, but Subscribe needs a handle.
-func (k *sink) write(_ context.Context, _ uint64, record string) error {
-	k.writeRecord(record)
-	if err := k.w.Flush(); err != nil {
-		return k.error(err)
-	}
-	k.written.Add(1)
-
-	return nil
+func (out *output) write(ctx context.Context, id uint64, record string) error {
+	return out.writeBatch(ctx, id, &message.Slice[string]{record})
 }
 
 // writeBatch writes each record of batch, then flushes. A failed write fails the whole batch, though part of it may be
-// written.
-func (k *sink) writeBatch(_ context.Context, _ uint64, batch message.Batch[string]) error {
+// written, and every batch after with errBroken.
+func (out *output) writeBatch(_ context.Context, _ uint64, batch message.Batch[string]) error {
+	if out.broken.Load() {
+		return errBroken
+	}
 	for record := range batch.All() {
-		k.writeRecord(record)
+		// A bufio.Writer keeps its error for Flush.
+		_, _ = out.w.WriteString(record)
+		if out.terminator != "" && !strings.HasSuffix(record, out.terminator) {
+			_, _ = out.w.WriteString(out.terminator)
+		}
 	}
-	if err := k.w.Flush(); err != nil {
-		return k.error(err)
+	if err := out.flush(); err != nil {
+		return err
 	}
-	k.written.Add(uint64(batch.Len())) //nolint:gosec // A length.
+	out.written.Add(uint64(batch.Len())) //nolint:gosec // A length.
 
 	return nil
 }
 
-// writeRecord buffers record, ended with end if it lacks it. A bufio.Writer keeps its error for Flush.
-func (k *sink) writeRecord(record string) {
-	_, _ = k.w.WriteString(record)
-	if k.end != "" && !strings.HasSuffix(record, k.end) {
-		_, _ = k.w.WriteString(k.end)
+// flush flushes out's buffer. A failure breaks out, and its error names out rather than the path or fd an
+// *os.PathError has.
+func (out *output) flush() error {
+	err := out.w.Flush()
+	if err == nil {
+		return nil
 	}
-}
-
-// error names k in err, rather than the path or fd the *os.PathError has.
-func (k *sink) error(err error) error {
-	var path *os.PathError
-	if errors.As(err, &path) {
+	out.broken.Store(true)
+	if path, ok := errors.AsType[*os.PathError](err); ok {
 		err = path.Err
 	}
 
-	return fmt.Errorf("%s: %w", k.name, err)
+	return fmt.Errorf("%s: %w", out.name, err)
 }
 
-// subscribe subscribes k to g, with options. Its first write error unsubscribes it, and is reported unless a broken
-// pipe: a command such as head stopped reading, which is no failure, as with tee -p. Each record it loses is counted,
-// then appended to lost if not nil.
+// subscribe subscribes out to g, with options. Each record out loses is counted, then appended to lost if not nil.
 func (s *session) subscribe(
-	ctx context.Context, g *multicast.Group[string], k *sink, lost *lostFile, options ...subscriber.Option[string],
+	ctx context.Context, g *multicast.Group[string], out *output, lost *lostFile, options ...subscriber.Option[string],
 ) error {
-	s.sinks = append(s.sinks, k)
-	_, err := g.Subscribe(ctx, k.write, slices.Concat(options, []subscriber.Option[string]{
-		subscriber.WithBatchHandler(k.writeBatch),
+	s.outputs = append(s.outputs, out)
+	_, err := g.Subscribe(ctx, out.write, slices.Concat(options, []subscriber.Option[string]{
+		subscriber.WithBatchHandler(out.writeBatch),
 		subscriber.WithDeadLetters[string](store.PutFunc[string](func(_ context.Context, r subscriber.Record[string]) error {
-			k.lost.Add(1)
+			out.lost.Add(1)
 			lost.put(r.Message)
 
 			return nil
 		})),
-		subscriber.WithEvict[string](func(err error) bool { return failure(err) != nil }),
-		subscriber.WithErrorHandler[string](func(_ context.Context, err error) {
-			if err = failure(err); err == nil {
-				return
-			}
-			k.gone.Store(true)
-			if !errors.Is(err, syscall.EPIPE) {
-				s.warnf("%v", err)
-			}
-		}),
+		subscriber.WithErrorHandler[string](s.outputError),
 	})...)
 
 	return err
 }
 
-// failure returns the write error err is, or evicted with, or nil for a record lost while the output still works:
-// timed out, dropped, or missed once unsubscribed. A write error is unwrapped only if it evicted: Close may have
-// unsubscribed the output first.
-func failure(err error) error {
-	if errors.Is(err, subscriber.ErrTimeout) || errors.Is(err, subscriber.ErrDropped) || errors.Is(err, subscriber.ErrClosed) {
-		return nil
+// outputError is an output's error handler. It reports the write error that broke the output, unless a broken pipe: a
+// command such as head stopped reading, which is no failure, as with tee -p. A record the output missed, timed out,
+// dropped or refused once broken, is lost to it, which is no failure either.
+func (s *session) outputError(_ context.Context, err error) {
+	if errors.Is(err, errBroken) || errors.Is(err, syscall.EPIPE) || errors.Is(err, subscriber.ErrTimeout) ||
+		errors.Is(err, subscriber.ErrDropped) || errors.Is(err, subscriber.ErrClosed) {
+		return
 	}
-	if evicted := (*subscriber.EvictedError[string])(nil); errors.As(err, &evicted) {
-		return evicted.Err
-	}
-
-	return err
+	s.warnf("%v", err)
 }
 
 // openLost opens name for appending.
@@ -141,7 +130,20 @@ func (s *session) openLost(name string) (*lostFile, error) {
 		return nil, err
 	}
 
-	return &lostFile{f: f, delim: s.delim, s: s}, nil
+	return &lostFile{f: f, terminator: s.terminator, s: s}, nil
+}
+
+// pass writes each record keep keeps to standard output: a filter of package filter, run as subscriber.WithFilter in
+// the reader's goroutine.
+func (s *session) pass(ctx context.Context, inputs []string, keep func(record string) bool) error {
+	g := multicast.New[string]()
+	out := newOutput("standard output", s.stdout)
+	out.terminator = string(s.terminator)
+	if err := s.subscribe(ctx, g, out, nil, subscriber.WithFilter(keep)); err != nil {
+		return err
+	}
+
+	return s.stream(ctx, g, inputs, 0, s.writeStats, nil)
 }
 
 // put appends record, with a terminator if it lacks one. It stops at the first error, and a nil l drops record.
@@ -154,8 +156,8 @@ func (l *lostFile) put(record string) {
 	if l.f == nil {
 		return
 	}
-	if record[len(record)-1] != l.delim {
-		record += string(l.delim)
+	if record[len(record)-1] != l.terminator {
+		record += string(l.terminator)
 	}
 	if _, err := l.f.WriteString(record); err != nil {
 		l.s.warnf("%v", err)
@@ -178,17 +180,4 @@ func (l *lostFile) close() {
 		l.s.warnf("%v", err)
 	}
 	l.f = nil
-}
-
-// pass writes each record keep keeps to standard output: a filter of package filter, run as subscriber.WithFilter in
-// the reader's goroutine.
-func (s *session) pass(ctx context.Context, inputs []string, keep func(record string) bool) error {
-	g := multicast.New[string]()
-	out := newSink("standard output", s.stdout)
-	out.end = string(s.delim)
-	if err := s.subscribe(ctx, g, out, nil, subscriber.WithFilter(keep)); err != nil {
-		return err
-	}
-
-	return s.stream(ctx, g, inputs, 0, s.writeStats, func() {})
 }

@@ -11,8 +11,8 @@ import (
 var quotaCommand = command{
 	name:     "quota",
 	operands: "[FILE]...",
-	summary:  "pass at most N records of each key per window",
-	about: `Write each record unless N records with its key were written within the last window, so that a flood of
+	short:    "pass at most N records of each key per window",
+	long: `Write each record unless N records with its key were written within the last window, so that a flood of
 one key leaves room for the others. A key that never stops gets N records through every two windows.
 It counts in a count-min sketch, in fixed memory: about 11.5·K·log2(2/P) bytes, 123 KiB by default, for
 up to K keys passing records within a window. It also drops up to a share P of the records whose key is
@@ -46,6 +46,6 @@ func defineQuota(fs *pflag.FlagSet, s *session) func(context.Context, []string) 
 			return usagef("invalid error rate %g: want more than 0, and less than 1", p)
 		}
 
-		return s.pass(ctx, inputs, filter.Quota(func(record string) uint64 { return hash(s.key(record)) }, n, d, keys, p))
+		return s.pass(ctx, inputs, filter.Quota(s.keyHash, n, d, keys, p))
 	}
 }

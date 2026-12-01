@@ -92,7 +92,7 @@ func TestQuantile(t *testing.T) {
 
 	// A number missing fails the run, but the report holds the others.
 	code, stdout, stderr = runWith(t, strings.NewReader("1\nx\n 3 \n5\n"), "quantile", "-q", "0.5")
-	if want := "multicast quantile: line 2: invalid number \"x\"\n"; code != exitFailure || stdout != "3\n" || stderr != want {
+	if want := "multicast quantile: record 2: invalid number \"x\"\n"; code != exitFailure || stdout != "3\n" || stderr != want {
 		t.Errorf("got %d, %q, stderr %q, want %d, %q, stderr %q", code, stdout, stderr, exitFailure, "3\n", want)
 	}
 
@@ -102,9 +102,9 @@ func TestQuantile(t *testing.T) {
 	}
 }
 
-// started runs args in a goroutine, with stdin a pipe the test writes to, and returns it, stdout, stderr and the exit
+// start runs args in a goroutine, with stdin a pipe the test writes to, and returns it, stdout, stderr and the exit
 // status to come.
-func started(ctx context.Context, report <-chan struct{}, args ...string) (*io.PipeWriter, *syncBuffer, *syncBuffer, <-chan int) {
+func start(ctx context.Context, report <-chan struct{}, args ...string) (*io.PipeWriter, *syncBuffer, *syncBuffer, <-chan int) {
 	stdin, input := io.Pipe()
 	var stdout, stderr syncBuffer
 	code := make(chan int, 1)
@@ -118,7 +118,7 @@ func started(ctx context.Context, report <-chan struct{}, args ...string) (*io.P
 func TestReport_Interval(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		input, stdout, _, code := started(t.Context(), nil, "distinct", "--interval", "1s")
+		input, stdout, _, code := start(t.Context(), nil, "distinct", "--interval", "1s")
 		_, _ = io.WriteString(input, "a\nb\n")
 		time.Sleep(time.Second)
 		synctest.Wait()
@@ -144,7 +144,7 @@ func TestReport_Asked(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		report := make(chan struct{})
-		input, stdout, _, code := started(t.Context(), report, "topk")
+		input, stdout, _, code := start(t.Context(), report, "topk")
 		_, _ = io.WriteString(input, "a\nb\na\n")
 		synctest.Wait()
 		report <- struct{}{}
@@ -165,7 +165,7 @@ func TestReport_Interrupted(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		input, stdout, _, code := started(ctx, nil, "quantile", "-q", "0.5")
+		input, stdout, _, code := start(ctx, nil, "quantile", "-q", "0.5")
 		_, _ = io.WriteString(input, "1\n3\n5\n")
 		synctest.Wait()
 		// As main does on SIGINT: the reader is left blocked, and what was read reported.

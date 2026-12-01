@@ -16,8 +16,8 @@ import (
 var teeCommand = command{
 	name:     "tee",
 	operands: "[FILE]...",
-	summary:  "copy standard input to standard output, FILEs and commands",
-	about: `Copy standard input to standard output, to each FILE, and to the standard input of each command, each one
+	short:    "copy standard input to standard output, FILEs and commands",
+	long: `Copy standard input to standard output, to each FILE, and to the standard input of each command, each one
 an output with a subscriber of its own: a slow one holds up the others only as long as --buffer, --mode
 and --timeout let it.
 
@@ -40,7 +40,8 @@ type teeOptions struct {
 
 // child is a command tee writes to.
 type child struct {
-	line  string
+	// name is the command line, quoted, as diagnostics and --stats name it.
+	name  string
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 }
@@ -60,7 +61,7 @@ func defineTee(fs *pflag.FlagSet, s *session) func(context.Context, []string) er
 
 // run copies standard input to every output, then closes them, and waits for the commands.
 func (o *teeOptions) run(ctx context.Context, s *session, files []string) error {
-	options, err := o.options()
+	options, err := o.subscriberOptions()
 	if err != nil {
 		return err
 	}
@@ -74,28 +75,29 @@ func (o *teeOptions) run(ctx context.Context, s *session, files []string) error 
 
 	g := multicast.New[string]()
 	if !o.noStdout {
-		if err := s.subscribe(ctx, g, newSink("standard output", s.stdout), lost, options...); err != nil {
+		if err := s.subscribe(ctx, g, newOutput("standard output", s.stdout), lost, options...); err != nil {
 			return err
 		}
 	}
-	outputs := o.openFiles(ctx, s, g, lost, files, options)
-	defer closeFiles(s, outputs)
+	opened := o.openFiles(ctx, s, g, lost, files, options)
+	defer closeFiles(s, opened)
 	children := o.startCommands(ctx, s, g, lost, options)
 
-	err = s.stream(ctx, g, nil, 0, s.writeStats, func() {})
+	err = s.stream(ctx, g, nil, 0, s.writeStats, nil)
 	for _, c := range children {
 		// Its end of input, after which it finishes, unless it ended already.
 		_ = c.stdin.Close()
-		if err := c.cmd.Wait(); err != nil {
-			s.warnf("'%s': %v", c.line, err)
+		// Once interrupted, a command's failure goes unreported: a signal from the terminal reaches it too.
+		if err := c.cmd.Wait(); err != nil && ctx.Err() == nil {
+			s.warnf("%s: %v", c.name, err)
 		}
 	}
 
 	return err
 }
 
-// options returns the subscriber options --buffer, --mode and --timeout set.
-func (o *teeOptions) options() ([]subscriber.Option[string], error) {
+// subscriberOptions returns the subscriber options --buffer, --mode and --timeout set.
+func (o *teeOptions) subscriberOptions() ([]subscriber.Option[string], error) {
 	var options []subscriber.Option[string]
 	switch o.mode {
 	case "sync":
@@ -130,7 +132,7 @@ func (o *teeOptions) openFiles(
 	if o.append {
 		flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
 	}
-	outputs := make([]*os.File, 0, len(files))
+	opened := make([]*os.File, 0, len(files))
 	for _, name := range files {
 		f, err := os.OpenFile(name, flag, 0o666) //nolint:gosec // The files named, created as tee creates them.
 		if err != nil {
@@ -138,13 +140,13 @@ func (o *teeOptions) openFiles(
 
 			continue
 		}
-		outputs = append(outputs, f)
-		if err := s.subscribe(ctx, g, newSink(name, f), lost, options...); err != nil {
+		opened = append(opened, f)
+		if err := s.subscribe(ctx, g, newOutput(name, f), lost, options...); err != nil {
 			s.warnf("%s: %v", name, err)
 		}
 	}
 
-	return outputs
+	return opened
 }
 
 // startCommands starts each command, and subscribes its standard input to g. A command that fails to start is
@@ -154,6 +156,7 @@ func (o *teeOptions) startCommands(
 ) []child {
 	children := make([]child, 0, len(o.exec))
 	for _, line := range o.exec {
+		name := "'" + line + "'"
 		// Not killed on a signal: the end of its input lets it finish with what it got.
 		cmd := exec.CommandContext(context.WithoutCancel(ctx), "sh", "-c", line) //nolint:gosec // Running the commands given is the point.
 		cmd.Stdout = s.stdout
@@ -163,13 +166,13 @@ func (o *teeOptions) startCommands(
 			err = cmd.Start()
 		}
 		if err != nil {
-			s.warnf("'%s': %v", line, err)
+			s.warnf("%s: %v", name, err)
 
 			continue
 		}
-		children = append(children, child{line: line, cmd: cmd, stdin: stdin})
-		if err := s.subscribe(ctx, g, newSink("'"+line+"'", stdin), lost, options...); err != nil {
-			s.warnf("'%s': %v", line, err)
+		children = append(children, child{name: name, cmd: cmd, stdin: stdin})
+		if err := s.subscribe(ctx, g, newOutput(name, stdin), lost, options...); err != nil {
+			s.warnf("%s: %v", name, err)
 		}
 	}
 

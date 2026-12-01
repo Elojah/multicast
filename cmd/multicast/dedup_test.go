@@ -16,7 +16,7 @@ func TestDedup(t *testing.T) {
 	}{
 		{"lines", "a\nb\na\n\nc\nb\n\n", nil, "a\nb\n\nc\n"},
 		{"by field", "north 20\nsouth 21\nnorth 22\n", []string{"-f", "1"}, "north 20\nsouth 21\n"},
-		{"by field and delimiter", "1,north\n2,south\n3,north\n", []string{"-f2", "-t,"}, "1,north\n2,south\n"},
+		{"by field and delimiter", "1,north\n2,south\n3,north\n", []string{"-f2", "-d,"}, "1,north\n2,south\n"},
 		{"zero-terminated", "a\nb\x00a\nb\x00c", []string{"-z"}, "a\nb\x00c\x00"},
 		// Remembering at least the last key passed, and forgetting it before two have passed since.
 		{"forgetting", "a\nb\nc\na\na\n", []string{"-n", "1"}, "a\nb\nc\na\n"},

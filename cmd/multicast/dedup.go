@@ -10,8 +10,8 @@ import (
 var dedupCommand = command{
 	name:     "dedup",
 	operands: "[FILE]...",
-	summary:  "pass each record whose key did not come before",
-	about: `Write each record whose key did not come before, in order, as awk '!seen[$0]++' does, but in fixed memory and
+	short:    "pass each record whose key did not come before",
+	long: `Write each record whose key did not come before, in order, as awk '!seen[$0]++' does, but in fixed memory and
 without sort: it remembers at least the last N keys passed, and forgets each before 2N have, in about
 2.9·N·log2(2/P) bits, 4.9 MiB by default. It is a Bloom filter, so it also drops up to a share P of
 the records whose key it does not remember.
@@ -37,6 +37,6 @@ func defineDedup(fs *pflag.FlagSet, s *session) func(context.Context, []string) 
 			return usagef("invalid error rate %g: want more than 0, and less than 1", p)
 		}
 
-		return s.pass(ctx, inputs, filter.Unique(func(record string) uint64 { return hash(s.key(record)) }, n, p))
+		return s.pass(ctx, inputs, filter.Unique(s.keyHash, n, p))
 	}
 }

@@ -16,8 +16,8 @@ const maxTop = 1 << 20
 var topkCommand = command{
 	name:     "topk",
 	operands: "[FILE]...",
-	summary:  "report the most frequent keys",
-	about: `Write the K most frequent keys, the most frequent first, each after about how many times it came and a tab,
+	short:    "report the most frequent keys",
+	long: `Write the K most frequent keys, the most frequent first, each after about how many times it came and a tab,
 as sort | uniq -c | sort -rn | head does, but in one pass and in fixed memory, about 290·K bytes and
 4 KiB at least, besides the keys' text. It is HeavyKeeper, which finds the most frequent keys best when
 a few stand out. An empty line separates reports.
@@ -43,12 +43,12 @@ type topk struct {
 
 func defineTopk(fs *pflag.FlagSet, s *session) func(context.Context, []string) error {
 	var (
-		k int
-		w window
+		k  int
+		sc schedule
 	)
 	fs.IntVarP(&k, "top", "k", 10, "report the `K` most frequent keys")
 	s.keyFlags(fs)
-	w.define(fs)
+	sc.define(fs)
 
 	return func(ctx context.Context, inputs []string) error {
 		if k < 1 || k > maxTop {
@@ -56,7 +56,7 @@ func defineTopk(fs *pflag.FlagSet, s *session) func(context.Context, []string) e
 		}
 		t := newTopk(s, k)
 
-		return s.summarise(ctx, inputs, w, summary{add: t.add, write: t.write, reset: t.reset})
+		return s.summarise(ctx, inputs, sc, summary{add: t.add, write: t.write, reset: t.reset})
 	}
 }
 
@@ -75,7 +75,7 @@ func newTopk(s *session, k int) *topk {
 
 func (t *topk) add(record string) {
 	key := t.s.key(record)
-	h := hash(key)
+	h := fnv1a(key)
 	t.sketch.Add(h)
 	if _, ok := t.texts[h]; ok {
 		return
@@ -102,7 +102,7 @@ func (t *topk) trim() {
 
 func (t *topk) write(w *bufio.Writer) {
 	if t.reports > 0 {
-		_ = w.WriteByte(t.s.delim)
+		_ = w.WriteByte(t.s.terminator)
 	}
 	t.reports++
 	t.top = t.sketch.Top(t.top[:0])
@@ -110,7 +110,7 @@ func (t *topk) write(w *bufio.Writer) {
 		_, _ = w.WriteString(strconv.FormatUint(e.Count, 10))
 		_ = w.WriteByte('\t')
 		_, _ = w.WriteString(t.texts[e.Key])
-		_ = w.WriteByte(t.s.delim)
+		_ = w.WriteByte(t.s.terminator)
 	}
 }
 

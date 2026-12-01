@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/elojah/multicast"
 	"github.com/elojah/multicast/message"
+	"github.com/spf13/pflag"
 )
 
 const (
@@ -24,7 +26,7 @@ const (
 
 // stream publishes the records of inputs to g, standard input if none, until they run out or ctx is done, then shuts
 // g down. Meanwhile it calls onReport each time a report is asked for, and onTick every interval, if positive. Both
-// run in stream's goroutine, so neither may wait for a subscriber.
+// run in stream's goroutine, so a wait in either must end with ctx.
 func (s *session) stream(
 	ctx context.Context, g *multicast.Group[string], inputs []string, interval time.Duration, onReport, onTick func(),
 ) error {
@@ -33,6 +35,7 @@ func (s *session) stream(
 		defer close(done)
 		s.readAll(ctx, g, inputs)
 	}()
+	// Nil, so never ready, unless interval is positive.
 	var tick <-chan time.Time
 	if interval > 0 {
 		ticker := time.NewTicker(interval)
@@ -66,19 +69,28 @@ func (s *session) readAll(ctx context.Context, g *multicast.Group[string], input
 		if ctx.Err() != nil {
 			return
 		}
-		r, closeInput, err := s.openInput(name)
+		r, err := s.openInput(name)
 		if err != nil {
 			s.warnf("%v", err)
 
 			continue
 		}
 		err = s.publish(ctx, g, r)
-		closeInput()
+		_ = r.Close()
 		// Interrupted, which main reports.
 		if err != nil && ctx.Err() == nil {
 			s.warnf("%s: %v", name, err)
 		}
 	}
+}
+
+// openInput opens the input name, standard input for "-", which closing leaves open.
+func (s *session) openInput(name string) (io.ReadCloser, error) {
+	if name == "-" {
+		return io.NopCloser(s.stdin), nil
+	}
+
+	return os.Open(name) //nolint:gosec // Reading the files named on the command line is the point.
 }
 
 // publish reads records from r and publishes them in batches: once the next record needs a read, which may block, so
@@ -89,7 +101,7 @@ func (s *session) publish(ctx context.Context, g *multicast.Group[string], r io.
 	for {
 		// A record keeps its terminator, so that tee copies its input as is. Only an input's last may lack one, and
 		// none is empty.
-		record, err := in.ReadString(s.delim)
+		record, err := in.ReadString(s.terminator)
 		if record != "" {
 			batch = append(batch, record)
 		}
@@ -116,13 +128,19 @@ func (s *session) publish(ctx context.Context, g *multicast.Group[string], r io.
 func (s *session) holdsRecord(in *bufio.Reader) bool {
 	buffered, _ := in.Peek(in.Buffered())
 
-	return bytes.IndexByte(buffered, s.delim) >= 0
+	return bytes.IndexByte(buffered, s.terminator) >= 0
+}
+
+// keyFlags defines --field and --delimiter, which pick a record's key.
+func (s *session) keyFlags(fs *pflag.FlagSet) {
+	fs.IntVarP(&s.field, "field", "f", 0, "a record's key is field `N`, from 1, rather than the whole record")
+	fs.StringVarP(&s.separator, "delimiter", "d", "", "fields are separated by `STR`, rather than runs of blanks")
 }
 
 // key returns the part of record --field and --delimiter pick, without the record's terminator: the whole record by
 // default, or "" if it has too few fields.
 func (s *session) key(record string) string {
-	if record != "" && record[len(record)-1] == s.delim {
+	if record != "" && record[len(record)-1] == s.terminator {
 		record = record[:len(record)-1]
 	}
 	if s.field == 0 {
@@ -140,6 +158,11 @@ func (s *session) key(record string) string {
 	field, _, _ := strings.Cut(record, s.separator)
 
 	return field
+}
+
+// keyHash returns the hash of record's key, which the sketches and filters take.
+func (s *session) keyHash(record string) uint64 {
+	return fnv1a(s.key(record))
 }
 
 // blankField returns the n-th field of record, fields being separated by runs of blanks, as in awk.
@@ -160,9 +183,9 @@ func blankField(record string, n int) string {
 	}
 }
 
-// hash returns the FNV-1a hash of key: a sketch's key. It is the same on every run, so runs repeat exactly, and
-// package sketch mixes keys before use anyway.
-func hash(key string) uint64 {
+// fnv1a returns the FNV-1a hash of key. It is the same on every run, so runs repeat exactly, and package sketch mixes
+// keys before use anyway. hash/fnv's would allocate.
+func fnv1a(key string) uint64 {
 	const (
 		offset = 14695981039346656037
 		prime  = 1099511628211

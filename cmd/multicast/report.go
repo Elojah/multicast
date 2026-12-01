@@ -16,8 +16,8 @@ import (
 const (
 	// tickNow asks for a report, as SIGUSR1 does.
 	tickNow = "now"
-	// tickWindow asks for a report, then a reset, every --interval.
-	tickWindow = "window"
+	// tickInterval asks for a report, then a reset, every --interval.
+	tickInterval = "interval"
 )
 
 // summary is what a report command keeps of the records it reads, in a sketch. Its subscriber calls it, so one
@@ -31,74 +31,73 @@ type summary struct {
 	reset func()
 }
 
-// window is when a report command reports, besides once the records run out: every --every records, and every
-// --interval.
-type window struct {
+// schedule is when a report command reports, then starts over, besides once the records run out: every --every
+// records, and every --interval.
+type schedule struct {
 	every    int
 	interval time.Duration
 }
 
 // define defines --every and --interval.
-func (w *window) define(fs *pflag.FlagSet) {
-	fs.IntVar(&w.every, "every", 0, "report every `N` records, then start over")
-	fs.DurationVar(&w.interval, "interval", 0, "report every `D`, such as 10s, then start over")
+func (sc *schedule) define(fs *pflag.FlagSet) {
+	fs.IntVar(&sc.every, "every", 0, "report every `N` records, then start over")
+	fs.DurationVar(&sc.interval, "interval", 0, "report every `D`, such as 10s, then start over")
 }
 
-// summarise feeds sum the records of inputs, and writes its report to standard output: every w.every records and every
-// w.interval, then starts over; each time one is asked for; and once the records run out, unless a report covers them.
-func (s *session) summarise(ctx context.Context, inputs []string, w window, sum summary) error {
+// summarise feeds sum the records of inputs, and writes its report to standard output: as sc says, then starts over;
+// each time one is asked for; and once the records run out, unless a report covers them.
+func (s *session) summarise(ctx context.Context, inputs []string, sc schedule, sum summary) error {
 	switch {
-	case w.every < 0:
-		return usagef("invalid count %d: want 0, never, or more", w.every)
-	case w.interval < 0:
-		return usagef("invalid interval %s: want 0, never, or more", w.interval)
+	case sc.every < 0:
+		return usagef("invalid count %d: want 0, never, or more", sc.every)
+	case sc.interval < 0:
+		return usagef("invalid interval %s: want 0, never, or more", sc.interval)
 	}
-	out := newSink("standard output", s.stdout)
-	// The records since the last reset, and the reports that reset: the subscriber's, then summarise's once Shutdown
-	// returns.
-	n, windows := 0, 0
+	out := newOutput("standard output", s.stdout)
+	// The records since the last reset, and the resets: the subscriber's, then summarise's once Shutdown returns.
+	n, resets := 0, 0
 	report := func(reset bool) error {
+		if out.broken.Load() {
+			return errBroken
+		}
 		sum.write(out.w)
 		if reset {
 			sum.reset()
 			n = 0
-			windows++
-		}
-		if err := out.w.Flush(); err != nil {
-			return out.error(err)
+			resets++
 		}
 
-		return nil
+		return out.flush()
 	}
 
 	g := multicast.New[string]()
-	_, err := g.Subscribe(ctx, func(_ context.Context, _ uint64, tick string) error {
-		return report(tick == tickWindow)
-	}, subscriber.WithBatchHandler(func(_ context.Context, _ uint64, batch message.Batch[string]) error {
-		for record := range batch.All() {
-			sum.add(record)
-			if n++; n == w.every {
-				if err := report(true); err != nil {
-					return err
+	_, err := g.Subscribe(ctx,
+		func(_ context.Context, _ uint64, tick string) error {
+			return report(tick == tickInterval)
+		},
+		subscriber.WithBatchHandler(func(_ context.Context, _ uint64, batch message.Batch[string]) error {
+			// Nothing more can be reported.
+			if out.broken.Load() {
+				return errBroken
+			}
+			for record := range batch.All() {
+				sum.add(record)
+				if n++; n == sc.every {
+					if err := report(true); err != nil {
+						return err
+					}
 				}
 			}
-		}
 
-		return nil
-	}), subscriber.WithEvict[string](func(err error) bool { return failure(err) != nil }), subscriber.WithErrorHandler[string](
-		func(_ context.Context, err error) {
-			// Only a write fails, and evicts: the records still coming are lost to it, unreported.
-			if err = failure(err); err != nil {
-				out.gone.Store(true)
-				s.warnf("%v", err)
-			}
-		},
-	))
+			return nil
+		}),
+		subscriber.WithErrorHandler[string](s.outputError),
+	)
 	if err != nil {
 		return err
 	}
-	err = s.stream(ctx, g, inputs, w.interval, func() { g.Publish(ctx, tickNow) }, func() { g.Publish(ctx, tickWindow) })
-	if err != nil || out.gone.Load() || (n == 0 && windows > 0) {
+	err = s.stream(ctx, g, inputs, sc.interval, func() { g.Publish(ctx, tickNow) }, func() { g.Publish(ctx, tickInterval) })
+	if err != nil || out.broken.Load() || (n == 0 && resets > 0) {
 		return err
 	}
 

@@ -10,11 +10,11 @@ import (
 func TestSession_Key(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		field     int
-		separator string
-		delim     byte
-		record    string
-		want      string
+		field      int
+		separator  string
+		terminator byte
+		record     string
+		want       string
 	}{
 		{0, "", '\n', "a b\n", "a b"},
 		{0, "", '\n', "last", "last"},
@@ -28,19 +28,19 @@ func TestSession_Key(t *testing.T) {
 		{2, "::", '\n', "a::b::c\n", "b"},
 		{4, ",", '\n', "a,b,c\n", ""},
 	} {
-		s := &session{field: tc.field, separator: tc.separator, delim: tc.delim}
+		s := &session{field: tc.field, separator: tc.separator, terminator: tc.terminator}
 		if got := s.key(tc.record); got != tc.want {
-			t.Errorf("-f %d -t %q: key(%q) = %q, want %q", tc.field, tc.separator, tc.record, got, tc.want)
+			t.Errorf("-f %d -d %q: key(%q) = %q, want %q", tc.field, tc.separator, tc.record, got, tc.want)
 		}
 	}
 }
 
-func TestHash(t *testing.T) {
+func TestFNV1a(t *testing.T) {
 	t.Parallel()
 	// FNV-1a's published test vectors.
 	for key, want := range map[string]uint64{"": 0xcbf29ce484222325, "a": 0xaf63dc4c8601ec8c, "foobar": 0x85944171f73967e8} {
-		if got := hash(key); got != want {
-			t.Errorf("hash(%q) = %#x, want %#x", key, got, want)
+		if got := fnv1a(key); got != want {
+			t.Errorf("fnv1a(%q) = %#x, want %#x", key, got, want)
 		}
 	}
 }

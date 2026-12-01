@@ -74,7 +74,7 @@ func TestRun_Usage(t *testing.T) {
 		{[]string{"dedup", "-n", "0"}, "multicast dedup: invalid count 0: want 1 or more\n"},
 		{[]string{"dedup", "-p", "1"}, "multicast dedup: invalid error rate 1: want more than 0, and less than 1\n"},
 		{[]string{"dedup", "-f", "-1"}, "multicast dedup: invalid field -1: want 0, the whole record, or more\n"},
-		{[]string{"dedup", "-t", ""}, "multicast dedup: empty delimiter\n"},
+		{[]string{"dedup", "-d", ""}, "multicast dedup: empty delimiter\n"},
 		{[]string{"quota", "-n", "0"}, "multicast quota: invalid max 0: want 1 or more\n"},
 		{[]string{"quota", "-w", "0s"}, "multicast quota: invalid window 0s: want more than 0\n"},
 		{[]string{"quota", "-k", "0"}, "multicast quota: invalid keys 0: want 1 or more\n"},

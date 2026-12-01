@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -107,6 +108,20 @@ func TestTeeExec_Failure(t *testing.T) {
 	}
 }
 
+func TestTeeExec_Interrupted(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	input, _, stderr, code := start(ctx, nil, "tee", "-e", "cat >/dev/null; exit 3")
+	defer func() { _ = input.Close() }()
+	// Taken by the reader, which starts once every output is subscribed.
+	_, _ = io.WriteString(input, "a\n")
+	// As main does on SIGINT, which a terminal sends the command too: its failure is not reported.
+	cancel()
+	if got := <-code; got != exitOK || stderr.String() != "" {
+		t.Errorf("got %d, stderr %q, want %d", got, stderr.String(), exitOK)
+	}
+}
+
 func TestTee_WriteError(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat("/dev/full"); err != nil {
@@ -114,7 +129,7 @@ func TestTee_WriteError(t *testing.T) {
 	}
 	dir := t.TempDir()
 	out, lost := filepath.Join(dir, "out"), filepath.Join(dir, "lost")
-	// /dev/full fails each write, which drops it after the first, and loses the records it took.
+	// /dev/full fails each write, which breaks it at the first: it loses every record, even those published after.
 	code, stdout, stderr := runWith(t, strings.NewReader("a\nb"), "tee", "/dev/full", out, "--lost", lost, "--stats")
 	if code != exitFailure || stdout != "a\nb" || readFile(t, out) != "a\nb" {
 		t.Errorf("got %d, %q, %q, want %d and the input", code, stdout, readFile(t, out), exitFailure)
@@ -185,7 +200,7 @@ func TestTee_NonBlocking(t *testing.T) {
 func TestTee_Partial(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		input, stdout, _, code := started(t.Context(), nil, "tee")
+		input, stdout, _, code := start(t.Context(), nil, "tee")
 		// A whole record goes out at once, though the read ends in the middle of the next.
 		_, _ = io.WriteString(input, "a\nb")
 		synctest.Wait()

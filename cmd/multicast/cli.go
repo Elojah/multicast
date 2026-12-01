@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -35,9 +34,9 @@ type command struct {
 	name string
 	// operands follow [OPTION]... in the synopsis.
 	operands string
-	// summary is the command's line in multicast --help, about what follows its synopsis in its own.
-	summary string
-	about   string
+	// short is the command's line in multicast --help, and long what follows its synopsis in its own.
+	short string
+	long  string
 	// define defines the command's own flags on fs, and returns its body, called with the operands once they are
 	// parsed. It returns a *usageError for a flag's value it rejects.
 	define func(fs *pflag.FlagSet, s *session) func(ctx context.Context, operands []string) error
@@ -59,17 +58,17 @@ type session struct {
 	// name starts every diagnostic, such as "multicast tee".
 	name string
 
-	// delim ends each record: '\n', or NUL with --zero-terminated.
-	delim byte
+	// terminator ends each record: '\n', or NUL with --zero-terminated.
+	terminator byte
 	// field is the field holding a record's key, from 1, or 0 for the whole record, and separator what separates
 	// fields, or "" for runs of blanks.
 	field     int
 	separator string
 	stats     bool
 
-	// read counts the records read, and sinks are the outputs --stats reports on.
-	read  atomic.Uint64
-	sinks []*sink
+	// read counts the records read, and outputs are those --stats reports on.
+	read    atomic.Uint64
+	outputs []*output
 
 	failed atomic.Bool
 	// mu keeps each diagnostic on its own line.
@@ -121,7 +120,7 @@ Fan a stream out to several outputs, or filter and summarise it in fixed memory.
 Commands:
 `)
 	for _, c := range commands {
-		_, _ = fmt.Fprintf(w, "  %-10s%s\n", c.name, c.summary)
+		_, _ = fmt.Fprintf(w, "  %-10s%s\n", c.name, c.short)
 	}
 	_, _ = fmt.Fprint(w, `
 Records are lines, or with -z end with NUL. Each command reads the FILEs named, or standard input, and writes
@@ -149,7 +148,7 @@ func usagef(format string, args ...any) error {
 
 // run parses args as c's flags and operands, calls c's body, and returns the exit status.
 func (c *command) run(ctx context.Context, args []string, e env) int {
-	s := &session{env: e, name: "multicast " + c.name, delim: '\n'}
+	s := &session{env: e, name: "multicast " + c.name, terminator: '\n'}
 	fs := pflag.NewFlagSet(s.name, pflag.ContinueOnError)
 	fs.SortFlags = false
 	fs.Usage = func() {} // run writes the help itself, to stdout, or the error to stderr.
@@ -162,7 +161,7 @@ func (c *command) run(ctx context.Context, args []string, e env) int {
 	case err != nil:
 		return s.usage(err)
 	case *help:
-		_, _ = fmt.Fprintf(e.stdout, "Usage: multicast %s [OPTION]... %s\n%s\n\nOptions:\n%s", c.name, c.operands, c.about, fs.FlagUsages())
+		_, _ = fmt.Fprintf(e.stdout, "Usage: multicast %s [OPTION]... %s\n%s\n\nOptions:\n%s", c.name, c.operands, c.long, fs.FlagUsages())
 
 		return exitOK
 	case s.field < 0:
@@ -171,11 +170,11 @@ func (c *command) run(ctx context.Context, args []string, e env) int {
 		return s.usage(usagef("empty delimiter"))
 	}
 	if *zero {
-		s.delim = 0
+		s.terminator = 0
 	}
 
 	err = body(ctx, fs.Args())
-	if usage := (*usageError)(nil); errors.As(err, &usage) {
+	if _, ok := errors.AsType[*usageError](err); ok {
 		return s.usage(err)
 	}
 	if s.stats {
@@ -216,26 +215,7 @@ func (s *session) usage(err error) int {
 // writeStats writes to stderr how many records were read, and what each output did with them.
 func (s *session) writeStats() {
 	s.logf("read %d records", s.read.Load())
-	for _, k := range s.sinks {
-		s.logf("%s: wrote %d, lost %d", k.name, k.written.Load(), k.lost.Load())
+	for _, out := range s.outputs {
+		s.logf("%s: wrote %d, lost %d", out.name, out.written.Load(), out.lost.Load())
 	}
-}
-
-// keyFlags defines --field and --delimiter, which pick a record's key.
-func (s *session) keyFlags(fs *pflag.FlagSet) {
-	fs.IntVarP(&s.field, "field", "f", 0, "a record's key is field `N`, from 1, rather than the whole record")
-	fs.StringVarP(&s.separator, "delimiter", "t", "", "fields are separated by `STR`, rather than runs of blanks")
-}
-
-// openInput opens the input name, standard input for "-", and returns it with the function closing it.
-func (s *session) openInput(name string) (io.Reader, func(), error) {
-	if name == "-" {
-		return s.stdin, func() {}, nil
-	}
-	f, err := os.Open(name) //nolint:gosec // Reading the files named on the command line is the point.
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return f, func() { _ = f.Close() }, nil
 }
