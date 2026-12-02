@@ -20,7 +20,7 @@ go test -race ./...  # always -race
 make check           # golangci-lint, tests shuffled with -cpu 1,4, each benchmark once
 make stress          # TestStress 50 times
 make benchcmp        # benchstat of main against the working tree
-make tinygo          # TinyGo: pkg's and sketch's tests, each example run and checked, built for a Pico
+make tinygo          # TinyGo: the library's and the command's tests, each example run and checked, built for a Pico
 ```
 
 Lint is `default: all` minus a list, tests included: mind `nlreturn`, `paralleltest` (`t.Parallel()` first), `err113`,
@@ -85,9 +85,13 @@ A change to channels, removal or error reporting must keep these and pass `make 
 - Most run in a `synctest` bubble: create the Group with `newGroup(t)`, subscribe with `subscribeCtx(t)`,
   range every `SubscribeSeq`, and bound waits with `deadlockTimeout`. A goroutine blocked on a mutex hangs a bubble, so
   `pkg/gate`'s tests run in real time, like `TestStress`.
-- `sketch`'s tests use no `synctest`, so `make tinygo-test` runs them, and only deterministic integer data, so a
-  statistical test gives the same result every run, under TinyGo too. `sketch` allocates only in constructors: an
-  `_Allocs` test per type.
+- `make tinygo-test` runs the library's and the command's tests with TinyGo 0.45 or later, `synctest` bubbles
+  included. Under TinyGo, `TestPublish_Allocs` and `TestStress` skip: a Publish allocates, and there is no goroutine
+  profile for `waitGoroutines`; so does the command's `TestTeeExec`: TinyGo dies of SIGPIPE once `head` stops
+  reading. TinyGo's `debug.Stack` is empty, so `TestRecover` checks the stack only where there is one, and it words a
+  missing file differently, so the command's tests take that error from `os.Open` (`openError`).
+- `sketch`'s tests use only deterministic integer data, so a statistical test gives the same result every run, under
+  TinyGo too. `sketch` allocates only in constructors: an `_Allocs` test per type.
 - Each example has an `Example()` needing no external service, whose output must not depend on scheduling: synchronise
   with channels, never sleep. `make tinygo-run` diffs it with `tinygo run`'s, so nor on `math.Log` or `Exp`, whose
   last bit TinyGo may round differently: no `rand.Zipf` or `NormFloat64`.

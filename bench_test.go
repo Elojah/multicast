@@ -3,6 +3,7 @@ package multicast_test
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -14,6 +15,9 @@ import (
 // A Publish allocates nothing without options in sync, buffered and non-blocking modes, and once with options,
 // whatever the number of subscribers. Not parallel: AllocsPerRun counts every goroutine's allocations.
 func TestPublish_Allocs(t *testing.T) { //nolint:paralleltest // AllocsPerRun counts every goroutine's allocations
+	if runtime.Compiler == "tinygo" {
+		t.Skip("under TinyGo, a Publish allocates about 6 times per subscriber: TODO.md")
+	}
 	const (
 		subscribers = 10
 		runs        = 100

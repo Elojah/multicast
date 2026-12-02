@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"bytes"
 	"errors"
+	"runtime/debug"
 	"testing"
 
 	"github.com/elojah/multicast/middleware"
@@ -29,7 +30,8 @@ func TestRecover(t *testing.T) {
 	if !errors.Is(err, subscriber.ErrPanic) || !errors.Is(err, errHandle) {
 		t.Errorf("error %v does not match both ErrPanic and the value the handler panicked with, %v", err, errHandle)
 	}
-	if !bytes.Contains(panicErr.Stack, []byte("failOn")) {
+	// TinyGo's debug.Stack is empty, and so is Stack.
+	if len(debug.Stack()) > 0 && !bytes.Contains(panicErr.Stack, []byte("failOn")) {
 		t.Errorf("stack does not go through the handler:\n%s", panicErr.Stack)
 	}
 

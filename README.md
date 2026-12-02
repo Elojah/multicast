@@ -417,13 +417,14 @@ each error (64 B).
 make check     # golangci-lint, and go test -race -shuffle=on -cpu 1,4
 make stress    # the stress test, 50 times
 make benchcmp  # benchstat of main against the working tree
-make tinygo    # with TinyGo: run each example and build it for a Raspberry Pi Pico
+make tinygo    # with TinyGo: the tests, and each example run and built for a Raspberry Pi Pico
 make install   # the multicast command
 ```
 
 The library needs TinyGo 0.43 or later: 0.42 can deadlock a `Close` racing `Subscribe`s
-([tinygo#5692](https://github.com/tinygo-org/tinygo/issues/5692)). Under TinyGo, `PanicError.Stack` is nil, and the
-tests need Go, except `pkg`'s and `sketch`'s, since they use `testing/synctest`.
+([tinygo#5692](https://github.com/tinygo-org/tinygo/issues/5692)). Under TinyGo, `PanicError.Stack` is nil. The tests
+need TinyGo 0.45 or later, and skip there what TinyGo lacks: a Publish without allocations, a goroutine profile, and
+EPIPE rather than SIGPIPE for a command that stops reading.
 
 ## License
 

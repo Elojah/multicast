@@ -63,6 +63,9 @@ var stressLabels atomic.Uint64
 // handled, reported or sent on done after Shutdown.
 func TestStress(t *testing.T) {
 	t.Parallel()
+	if runtime.Compiler == "tinygo" {
+		t.Skip("TinyGo has no goroutine profile, which waitGoroutines reads")
+	}
 
 	for round := range stressRounds {
 		// Half the rounds close mid-run. The others shut down once the publishers and churners are done: half once

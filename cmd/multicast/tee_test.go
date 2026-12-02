@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -80,6 +81,9 @@ func TestTeeAppend(t *testing.T) {
 
 func TestTeeExec(t *testing.T) {
 	t.Parallel()
+	if runtime.Compiler == "tinygo" {
+		t.Skip("TinyGo dies of SIGPIPE once head stops reading, where Go gets EPIPE: TODO.md")
+	}
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
 	input := lines(20_000)

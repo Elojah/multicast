@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,18 @@ func runWith(t *testing.T, stdin io.Reader, args ...string) (int, string, string
 	code := run(t.Context(), args, env{stdin: stdin, stdout: &stdout, stderr: &stderr})
 
 	return code, stdout.String(), stderr.String()
+}
+
+// openError is the error opening path gives, which Go and TinyGo word differently for a missing file.
+func openError(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path) //nolint:gosec // A path the test made.
+	if err == nil {
+		_ = f.Close()
+		t.Fatalf("%s opens", path)
+	}
+
+	return err.Error()
 }
 
 func TestRun_Help(t *testing.T) {

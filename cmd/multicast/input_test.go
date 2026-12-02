@@ -60,7 +60,7 @@ func TestRun_Inputs(t *testing.T) {
 	if code != exitFailure || stdout != "a\nb\nc\n" {
 		t.Errorf("got %d, %q, want %d, %q", code, stdout, exitFailure, "a\nb\nc\n")
 	}
-	if want := "multicast dedup: open " + missing + ": no such file or directory\n"; stderr != want {
+	if want := "multicast dedup: " + openError(t, missing) + "\n"; stderr != want {
 		t.Errorf("stderr %q, want %q", stderr, want)
 	}
 }

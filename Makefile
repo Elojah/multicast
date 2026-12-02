@@ -17,9 +17,11 @@ STRESS_COUNT      ?= 50
 # library's go.mod lists none.
 MODULES            = . examples/11-mqtt examples/12-modbus cmd/multicast
 
-# The examples tinygo-run and tinygo-build cover, modules excluded, and the board tinygo-build targets.
+# The library's packages with tests tinygo-test covers, the examples tinygo-run and tinygo-build cover, modules
+# excluded, and the board tinygo-build targets. tinygo-test covers the command's tests too, from cmd/multicast.
 TINYGO             = tinygo
 TINYGO_TARGET     ?= pico
+TINYGO_PACKAGES    = . ./filter ./holder ./middleware ./pkg/... ./reply/... ./sketch ./store
 EXAMPLES           = $(filter-out $(MODULES),$(patsubst %/,%,$(wildcard examples/*/)))
 # Prints the lines under // Output: or // Unordered output: in an example's main_test.go, without their //.
 EXAMPLE_OUTPUT     = awk '/\/\/ (Unordered output|Output):/ { f = 1; next } f && /^}/ { f = 0 } f { sub(/^\t\/\/ ?/, ""); print }'
@@ -69,16 +71,17 @@ stress: ## Run TestStress STRESS_COUNT (50) times with race detector
 	$Q $(GO) test -race -run '^TestStress$$' -count $(STRESS_COUNT) .
 
 # TinyGo
-# tinygo test runs no Example, and testing/synctest, which every test but pkg's and sketch's uses, does not link. So
-# tinygo-test runs pkg's and sketch's tests, and tinygo-run runs each example and checks its output, both locally.
-# tinygo-build only compiles for TINYGO_TARGET.
+# tinygo test runs no Example, so tinygo-run runs each example and checks its output instead, both locally.
+# tinygo-build only compiles for TINYGO_TARGET. tinygo-test needs TinyGo 0.45 or later, for testing.B's Elapsed and
+# os/exec running the command's commands.
 .PHONY: tinygo
 tinygo: tinygo-test tinygo-run tinygo-build ## Run tinygo-test, tinygo-run and tinygo-build
 
 .PHONY: tinygo-test
-tinygo-test: ## Run pkg's and sketch's tests with TinyGo (the others need testing/synctest)
-	$(info $(M) running tinygo test on pkg and sketch) @
-	$Q $(TINYGO) test ./pkg/... ./sketch/...
+tinygo-test: ## Run the library's and the command's tests with TinyGo
+	$(info $(M) running tinygo test) @
+	$Q $(TINYGO) test $(TINYGO_PACKAGES)
+	$Q cd cmd/multicast && $(TINYGO) test .
 
 .PHONY: tinygo-run
 # An example passes if it prints its Example's output block, in any order under // Unordered output:.

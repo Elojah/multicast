@@ -6,6 +6,12 @@ reliability fix with a test that fails without it. The API follows semver: a bre
 
 ## Short-term
 
+- [ ] Under TinyGo, a Publish allocates about 6 times per subscriber, none under Go, so `TestPublish_Allocs` skips
+  there. `tinygo build -print-allocs=elojah/multicast ./examples/01-basic` lists what escapes: `subscriber/deliver.go`,
+  `subscriber/consume.go` and `group.go`'s Publish.
+- [ ] Under TinyGo, `multicast tee` dies of SIGPIPE once a command stops reading, where Go gets EPIPE and goes on, so
+  `TestTeeExec` skips there. Report it to TinyGo, or ignore SIGPIPE for the commands' pipes only.
+
 ## Mid-term
 
 ## Long-term
