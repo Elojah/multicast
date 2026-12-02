@@ -1,31 +1,26 @@
 package main
 
 import (
+	"context"
 	"log"
-	"log/slog"
+	"net"
 
-	mochi "github.com/mochi-mqtt/server/v2"
-	"github.com/mochi-mqtt/server/v2/hooks/auth"
-	"github.com/mochi-mqtt/server/v2/listeners"
+	"github.com/elojah/mqtt"
 )
 
 func Example() {
-	// Its default logger writes to stdout.
-	server := mochi.New(&mochi.Options{Logger: slog.New(slog.DiscardHandler)})
-	if err := server.AddHook(new(auth.AllowHook), nil); err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	l, err := new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
 		log.Fatal(err)
 	}
-	tcp := listeners.NewTCP(listeners.Config{ID: "tcp", Address: "127.0.0.1:0"})
-	if err := server.AddListener(tcp); err != nil {
-		log.Fatal(err)
-	}
-	if err := server.Serve(); err != nil {
-		log.Fatal(err)
-	}
+	served := make(chan error, 1)
+	go func() { served <- mqtt.NewBroker().Serve(ctx, l) }()
 
-	run(tcp.Address())
+	run(l.Addr().String())
 
-	if err := server.Close(); err != nil {
+	cancel()
+	if err := <-served; err != nil {
 		log.Fatal(err)
 	}
 

@@ -1,10 +1,11 @@
-// A gateway takes readings over MQTT and fans each out to a rule, a local store, and an uplink. paho's message handler
-// must not block, so it publishes with message.WithNonBlocking, to buffered subscribers. The uplink only queues each
-// reading in an outbox (store.Enqueue), and store.Drain sends them in order once the link is back.
+// A gateway takes readings over MQTT and fans each out to a rule, a local store, and an uplink. Its message handler runs
+// in the goroutine reading the connection, which it must not hold up, so it publishes with message.WithNonBlocking, to
+// buffered subscribers. The uplink only queues each reading in an outbox (store.Enqueue), and store.Drain sends them in
+// order once the link is back.
 //
-// It is a module of its own, to keep paho out of the library's go.mod: `go run -C examples/11-mqtt .` uses the broker
-// at MQTT_ADDR, localhost:1883 by default (`docker run --rm -p 1883:1883 eclipse-mosquitto mosquitto -c
-// /mosquitto-no-auth.conf`). Its test uses mochi-mqtt, in process.
+// It is a module of its own, to keep github.com/elojah/mqtt out of the library's go.mod: `go run -C examples/11-mqtt .`
+// uses the broker at MQTT_ADDR, localhost:1883 by default (`docker run --rm -p 1883:1883 eclipse-mosquitto mosquitto
+// -c /mosquitto-no-auth.conf`). Its test serves an mqtt.Broker, in process.
 package main
 
 import (
@@ -19,8 +20,7 @@ import (
 	"sync"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
-
+	"github.com/elojah/mqtt"
 	"github.com/elojah/multicast"
 	"github.com/elojah/multicast/message"
 	"github.com/elojah/multicast/middleware"
@@ -32,10 +32,7 @@ import (
 const (
 	prefix = "multicast/examples/mqtt/sensors/"
 	suffix = "/temperature"
-	qos    = 1
-
-	// quiesce is how long Disconnect waits for work in progress, in milliseconds.
-	quiesce = 250
+	qos    = mqtt.AtLeastOnce
 )
 
 var errLinkDown = errors.New("uplink down")
@@ -72,11 +69,9 @@ func run(addr string) {
 	up := make(chan struct{})
 	drained := uplink(ctx, outbox, up, len(readings))
 
-	gateway := mqtt.NewClient(mqtt.NewClientOptions().AddBroker("tcp://" + addr).SetClientID("multicast-example-gateway"))
-	wait(gateway.Connect())
 	var received sync.WaitGroup
 	received.Add(len(readings))
-	wait(gateway.Subscribe(prefix+"+"+suffix, qos, func(_ mqtt.Client, m mqtt.Message) {
+	gateway := dial(ctx, addr, mqtt.WithClientID("multicast-example-gateway"), mqtt.WithHandler(func(m mqtt.Message) {
 		defer received.Done()
 		r, err := decode(m)
 		if err != nil {
@@ -86,21 +81,26 @@ func run(addr string) {
 		}
 		g.Publish(ctx, r, message.WithNonBlocking[reading]())
 	}))
+	if _, err := gateway.Subscribe(ctx, mqtt.Subscription{Filter: prefix + "+" + suffix, QoS: qos}); err != nil {
+		log.Fatal(err)
+	}
 
-	sensor := mqtt.NewClient(mqtt.NewClientOptions().AddBroker("tcp://" + addr).SetClientID("multicast-example-sensor"))
-	wait(sensor.Connect())
+	sensor := dial(ctx, addr, mqtt.WithClientID("multicast-example-sensor"))
 	for _, r := range readings {
 		payload, err := json.Marshal(r)
 		if err != nil {
 			log.Fatal(err)
 		}
-		wait(sensor.Publish(prefix+r.Sensor+suffix, qos, false, payload))
+		// Returns once the broker acknowledged it.
+		if err := sensor.Publish(ctx, mqtt.Message{Topic: prefix + r.Sensor + suffix, Payload: payload, QoS: qos}); err != nil {
+			log.Fatal(err)
+		}
 	}
-	sensor.Disconnect(quiesce)
+	closeConn(sensor)
 
 	// A gateway would run until SIGTERM. Here, until the readings are in.
 	received.Wait()
-	gateway.Disconnect(quiesce)
+	closeConn(gateway)
 	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := g.Shutdown(shutdownCtx); err != nil {
@@ -174,10 +174,19 @@ func uplink(ctx context.Context, outbox *store.Ring[reading], up <-chan struct{}
 	return drained
 }
 
-// wait waits until t is done, which for a connection, a publish or a subscription is once the broker acknowledged it.
-func wait(t mqtt.Token) {
-	t.Wait()
-	if err := t.Error(); err != nil {
+// dial connects to the broker at addr, and returns once it acknowledged the connection.
+func dial(ctx context.Context, addr string, options ...mqtt.Option) *mqtt.Conn {
+	conn, err := mqtt.Dial(ctx, addr, options...)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	return conn
+}
+
+// closeConn disconnects conn, once its handler is no longer called.
+func closeConn(conn *mqtt.Conn) {
+	if err := conn.Close(); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -185,10 +194,10 @@ func wait(t mqtt.Token) {
 // decode reads a reading from m, whose topic names the sensor.
 func decode(m mqtt.Message) (reading, error) {
 	var r reading
-	if err := json.Unmarshal(m.Payload(), &r); err != nil {
-		return reading{}, fmt.Errorf("%s: %w", m.Topic(), err)
+	if err := json.Unmarshal(m.Payload, &r); err != nil {
+		return reading{}, fmt.Errorf("%s: %w", m.Topic, err)
 	}
-	r.Sensor = strings.TrimSuffix(strings.TrimPrefix(m.Topic(), prefix), suffix)
+	r.Sensor = strings.TrimSuffix(strings.TrimPrefix(m.Topic, prefix), suffix)
 
 	return r, nil
 }
