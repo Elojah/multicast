@@ -42,7 +42,7 @@ jobs:
       # Pinned, like golangci-lint.
       - name: Install TinyGo
         run: |
-          curl -sSfL -o "$RUNNER_TEMP/tinygo.deb" https://github.com/tinygo-org/tinygo/releases/download/v0.43.0/tinygo_0.43.0_amd64.deb
+          curl -sSfL -o "$RUNNER_TEMP/tinygo.deb" https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo_0.45.0_amd64.deb
           sudo dpkg -i "$RUNNER_TEMP/tinygo.deb"
 
       - name: Run pkg's and sketch's tests with TinyGo
