@@ -1,10 +1,10 @@
 // A gateway polls a PLC's temperature over Modbus TCP and fans it out to a fan rule and a trend, each filtering the
 // repeated readings with filter.Changed. The rule writes the fan's coil over its own connection, and middleware.Retry
-// retries a busy PLC or a timed-out request. When the PLC stops answering, the rule reconnects in place, while the next
-// reading waits in its buffer.
+// retries a busy PLC or a timed-out request. When the PLC stops answering, the rule's next attempt connects again, while
+// the next reading waits in its buffer.
 //
-// It is a module of its own, to keep simonvetter/modbus out of the library's go.mod: `go run -C examples/12-modbus .`.
-// plc.go simulates the PLC, in process.
+// It is a module of its own, to keep github.com/elojah/modbus out of the library's go.mod:
+// `go run -C examples/12-modbus .`. plc.go simulates the PLC, in process.
 package main
 
 import (
@@ -14,8 +14,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/simonvetter/modbus"
-
+	"github.com/elojah/modbus"
 	"github.com/elojah/multicast"
 	"github.com/elojah/multicast/filter"
 	"github.com/elojah/multicast/message"
@@ -25,7 +24,8 @@ import (
 )
 
 const (
-	// The PLC's temperature, in tenths of a degree, and its fan.
+	// The PLC's unit identifier, its temperature, in tenths of a degree, and its fan.
+	unit                = 1
 	temperatureRegister = 0
 	fanCoil             = 0
 
@@ -38,7 +38,7 @@ const (
 
 	// A gateway would poll every second or so.
 	pollEvery = 10 * time.Millisecond
-	// A request the PLC has not answered by then fails with modbus.ErrRequestTimedOut.
+	// A request the PLC has not answered by then fails with context.DeadlineExceeded.
 	requestTimeout = 100 * time.Millisecond
 )
 
@@ -55,10 +55,7 @@ func main() {
 	ctx := context.Background()
 	readings := []uint16{215, 216, 221, 232, 305, 309, 318, 296, 291, 284, 281}
 	addr, stopPLC := servePLC(ctx, newPLC(readings))
-	poller, err := connect(addr)
-	if err != nil {
-		log.Fatal(err)
-	}
+	poller := connect(addr)
 
 	g := multicast.New[reading]()
 	closeRule := subscribeRule(ctx, g, addr)
@@ -82,49 +79,27 @@ func main() {
 	printTrend(ctx, trend)
 }
 
-// connect opens a connection to the PLC at addr.
-func connect(addr string) (*modbus.ModbusClient, error) {
-	client, err := modbus.NewClient(&modbus.ClientConfiguration{
-		URL:     "tcp://" + addr,
-		Timeout: requestTimeout,
-		// It logs to stdout without one.
-		Logger: log.Default(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := client.Open(); err != nil {
-		return nil, err
-	}
-
-	return client, nil
+// connect returns a client of the PLC at addr. Its transport dials on the first request, and again on the next one
+// after a failure.
+func connect(addr string) *modbus.Client {
+	return modbus.NewClient(modbus.NewTCPTransport(addr, modbus.WithTimeout(requestTimeout)))
 }
 
-// subscribeRule subscribes the fan rule, which writes the fan's coil over its own connection, and opens a new one after
-// a timeout. It returns a func that closes the last connection once the rule is done.
+// subscribeRule subscribes the fan rule, which writes the fan's coil over its own connection, dialed again after a
+// timeout. It returns a func that closes the connection once the rule is done.
 func subscribeRule(ctx context.Context, g *multicast.Group[reading], addr string) func() {
-	// Only the rule's goroutine uses it in handle, and the returned func once done has the ID, so it needs no lock. nil
-	// once closed, until the next attempt.
-	client, err := connect(addr)
-	if err != nil {
-		log.Fatal(err)
-	}
-	handle := func(_ context.Context, _ uint64, r reading) error {
-		if client == nil {
+	client := connect(addr)
+	// Set once a write timed out: the PLC may be gone from that connection, so the transport closed it, and Retry's next
+	// attempt dials a new one. Only the rule's goroutine uses it, in handle, so it needs no lock.
+	reconnecting := false
+	handle := func(ctx context.Context, _ uint64, r reading) error {
+		if reconnecting {
 			fmt.Println("rule: reconnecting")
-			c, err := connect(addr)
-			if err != nil {
-				return err
-			}
-			client = c
+			reconnecting = false
 		}
 		on := r.Tenths > fanOn
-		if err := client.WriteCoil(fanCoil, on); err != nil {
-			if errors.Is(err, modbus.ErrRequestTimedOut) {
-				// The connection may be gone for good: Retry's next attempt opens a new one.
-				closeClient(client)
-				client = nil
-			}
+		if err := client.WriteCoil(ctx, unit, fanCoil, on); err != nil {
+			reconnecting = errors.Is(err, context.DeadlineExceeded)
 
 			return err
 		}
@@ -136,12 +111,12 @@ func subscribeRule(ctx context.Context, g *multicast.Group[reading], addr string
 	retry := middleware.Retry[reading](middleware.RetryPolicy{
 		Attempts: 5, Delay: 10 * time.Millisecond, Multiplier: 2,
 		IsRetryable: func(err error) bool {
-			return errors.Is(err, modbus.ErrServerDeviceBusy) || errors.Is(err, modbus.ErrRequestTimedOut)
+			return errors.Is(err, modbus.ErrServerDeviceBusy) || errors.Is(err, context.DeadlineExceeded)
 		},
 	})
 	// Room for the rule's ID, since Shutdown waits for the send.
 	done := make(chan uint64, 1)
-	_, err = g.Subscribe(ctx, handle,
+	_, err := g.Subscribe(ctx, handle,
 		// In parallel, so that the trend never waits for the rule.
 		subscriber.WithDefaultMessageOptions(message.WithParallel[reading](), message.WithTimeout[reading](pollEvery)),
 		// A reading that switches the fan waits there while the rule reconnects.
@@ -164,9 +139,7 @@ func subscribeRule(ctx context.Context, g *multicast.Group[reading], addr string
 
 	return func() {
 		<-done // sent after handle's last call
-		if client != nil {
-			closeClient(client)
-		}
+		closeClient(client)
 	}
 }
 
@@ -185,19 +158,19 @@ func subscribeTrend(ctx context.Context, g *multicast.Group[reading], trend *sto
 
 // poll publishes a reading of the temperature every pollEvery. A gateway would poll until SIGTERM, here n times, as
 // many as the PLC has readings.
-func poll(ctx context.Context, g *multicast.Group[reading], client *modbus.ModbusClient, n int) {
+func poll(ctx context.Context, g *multicast.Group[reading], client *modbus.Client, n int) {
 	ticker := time.NewTicker(pollEvery)
 	defer ticker.Stop()
 	for i := 1; i <= n; i++ {
 		<-ticker.C
-		tenths, err := client.ReadRegister(temperatureRegister, modbus.INPUT_REGISTER)
+		registers, err := client.ReadRegisters(ctx, unit, modbus.InputRegisters, temperatureRegister, 1)
 		if err != nil {
 			// The next poll brings a newer reading.
 			log.Println(err)
 
 			continue
 		}
-		g.Publish(ctx, reading{Poll: i, Tenths: tenths})
+		g.Publish(ctx, reading{Poll: i, Tenths: registers[0]})
 	}
 }
 
@@ -216,7 +189,7 @@ func printTrend(ctx context.Context, trend *store.Ring[reading]) {
 }
 
 // closeClient closes client, and logs why it failed to.
-func closeClient(client *modbus.ModbusClient) {
+func closeClient(client *modbus.Client) {
 	if err := client.Close(); err != nil {
 		log.Println(err)
 	}
