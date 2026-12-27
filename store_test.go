@@ -246,6 +246,7 @@ func TestSubscriberWithDeadLetters_Context(t *testing.T) {
 
 		// handle holds on to 0, and 1 and 2 fill the buffer.
 		g.Publish(t.Context(), 0)
+		synctest.Wait()
 		g.Publish(t.Context(), 1)
 		g.Publish(t.Context(), 2, message.WithContext[int](messageCtx))
 		cancelMessage()
